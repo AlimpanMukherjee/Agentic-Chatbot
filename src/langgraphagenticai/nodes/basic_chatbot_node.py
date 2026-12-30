@@ -9,6 +9,6 @@ class BasicChatbotNode:
     def process(self,state:State)->dict:
         """Process input state and generates a  chatbot response"""
 
-        return {"messages":self.llm.invoke(state['messgaes'])}
+        return {"messages":self.llm.invoke(state['messages'])}
 
         
