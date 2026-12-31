@@ -1,0 +1,3 @@
+python_interpreter = "C:/AgenticAi/AgenticAi/AgenticAiProject/venv/python.exe"
+search-path = ["."]
+disable-search-path-heuristics = true

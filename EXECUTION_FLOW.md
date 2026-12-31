@@ -1,6 +1,6 @@
 # Application Execution Flowchart
 
-This document provides standalone flowcharts illustrating the exact runtime execution order and file-by-file call sequence across the **LangGraph Agentic AI** project.
+This document provides standalone flowcharts illustrating the exact runtime execution order and file-by-file call sequence across the **LangGraph Agentic AI** project, including **Basic Chatbot**, **Chatbot With Web**, and **AI News**.
 
 ---
 
@@ -14,14 +14,18 @@ flowchart TD
     MAIN_START --> LOADUI_INIT["src/langgraphagenticai/ui/streamlitui/loadui.py<br/>LoadStreamlitUI()"]
     LOADUI_INIT --> UICONFIG["src/langgraphagenticai/ui/uiconfigfile.py<br/>Config()"]
     UICONFIG --> INI["src/langgraphagenticai/ui/uiconfigfile.ini<br/>Reads PAGE_TITLE, LLM_OPTIONS, USECASE_OPTIONS, GROQ_MODEL_OPTIONS"]
-    INI --> LOADUI_RENDER["src/langgraphagenticai/ui/streamlitui/loadui.py<br/>ui.load_streamlit_ui() -> returns user_input dict<br/>(sets os.environ['TAVILY_API_KEY'] if Chatbot With Web)"]
+    INI --> LOADUI_RENDER["src/langgraphagenticai/ui/streamlitui/loadui.py<br/>load_streamlit_ui(): resets IsFetchButtonClicked=False, timeframe=''<br/>sets TAVILY_API_KEY in os.environ (Web / AI News)<br/>renders AI News timeframe & Fetch button (if AI News)"]
 
     LOADUI_RENDER --> CHECK_UI{"user_input<br/>valid?"}
     CHECK_UI -- "No" --> ERR_UI["main.py: st.error() & return"]
-    CHECK_UI -- "Yes" --> CHAT_INPUT["main.py: st.chat_input('Enter your message:')"]
+    CHECK_UI -- "Yes" --> CHECK_FETCH{"IsFetchButtonClicked<br/>== True?"}
 
-    CHAT_INPUT --> CHECK_MSG{"user_message<br/>submitted?"}
-    CHECK_MSG -- "No" --> WAIT(["Wait for user prompt"])
+    CHECK_FETCH -- "Yes (AI News)" --> TIMEFRAME["main.py: user_message = st.session_state.timeframe"]
+    CHECK_FETCH -- "No" --> CHAT_INPUT["main.py: user_message = st.chat_input('Enter your message:')"]
+
+    TIMEFRAME --> CHECK_MSG{"user_message<br/>non-empty?"}
+    CHAT_INPUT --> CHECK_MSG
+    CHECK_MSG -- "No" --> WAIT(["Wait for user prompt or Fetch button click"])
     CHECK_MSG -- "Yes" --> GROQ["src/langgraphagenticai/LLMS/groqllm.py<br/>GroqLLM(user_controls_input=user_input).get_llm_model()"]
 
     GROQ --> CHECK_MODEL{"model<br/>initialized?"}
@@ -40,14 +44,20 @@ flowchart TD
     TOOLS --> TOOL_CHAT["src/langgraphagenticai/nodes/chatbot_with_Tool_node.py<br/>ChatbotWithToolNode(llm).create_chatbot(tools)"]
     TOOL_CHAT --> COMPILE_WEB["graph_builder.py: compile()<br/>START -> chatbot <-> tools (tools_condition)"]
 
+    BRANCH -- "AI News" --> NEWS_NODE["src/langgraphagenticai/nodes/ai_news_node.py<br/>AINewsNode(self.llm): fetch_news -> summarize_news -> save_result"]
+    NEWS_NODE --> COMPILE_NEWS["graph_builder.py: compile()<br/>fetch_news -> summarize_news -> save_result -> END"]
+
     COMPILE --> DISPLAY["src/langgraphagenticai/ui/streamlitui/display_result.py<br/>DisplayResultStreamlit(usecase, graph, user_message).display_result_on_ui()"]
     COMPILE_WEB --> DISPLAY
+    COMPILE_NEWS --> DISPLAY
 
     DISPLAY --> OUT_BRANCH{"Execution mode"}
     OUT_BRANCH -- "Basic Chatbot" --> STREAM["graph.stream() -> render user & assistant chat messages"]
-    OUT_BRANCH -- "Chatbot With Web" --> INVOKE["graph.invoke() -> render HumanMessage, ToolMessage, AIMessage"]
-    STREAM --> END_FLOW(["Response displayed in Streamlit UI"])
-    INVOKE --> END_FLOW
+    OUT_BRANCH -- "Chatbot With Web" --> INVOKE_WEB["graph.invoke() -> render HumanMessage, ToolMessage, AIMessage"]
+    OUT_BRANCH -- "AI News" --> INVOKE_NEWS["graph.invoke({'messages': frequency}) -> writes ./AINews/{freq}_summary.md -> st.markdown()"]
+    STREAM --> END_FLOW(["Output displayed in Streamlit UI"])
+    INVOKE_WEB --> END_FLOW
+    INVOKE_NEWS --> END_FLOW
 ```
 
 ---
@@ -69,6 +79,7 @@ sequenceDiagram
     participant BASIC as basic_chatbot_node.py
     participant TOOLNODE as chatbot_with_Tool_node.py
     participant SEARCH as search_tool.py
+    participant AINEWS as ai_news_node.py
     participant DISPLAY as display_result.py
 
     User->>APP: streamlit run app.py
@@ -79,8 +90,8 @@ sequenceDiagram
     INI-->>UICONFIG: raw config values
     UICONFIG-->>LOADUI: title, LLM, model, usecase options
     MAIN->>LOADUI: load_streamlit_ui()
-    LOADUI-->>MAIN: user_input dict (and sets TAVILY_API_KEY in os.environ)
-    User->>MAIN: submits user_message via st.chat_input()
+    LOADUI-->>MAIN: user_input dict (sets TAVILY_API_KEY, timeframe, IsFetchButtonClicked)
+    User->>MAIN: submits st.chat_input() OR clicks Fetch Latest AI News
     MAIN->>GROQ: GroqLLM(user_controls_input=user_input).get_llm_model()
     GROQ-->>MAIN: ChatGroq model
     MAIN->>BUILDER: GraphBuilder(model).setup_graph(usecase)
@@ -90,8 +101,14 @@ sequenceDiagram
     else Chatbot With Web
         BUILDER->>SEARCH: get_tools() & create_tool_node(tools)
         BUILDER->>TOOLNODE: ChatbotWithToolNode(llm).create_chatbot(tools)
+    else AI News
+        BUILDER->>AINEWS: AINewsNode(llm) (fetch_news, summarize_news, save_result)
     end
     BUILDER-->>MAIN: compiled graph
     MAIN->>DISPLAY: DisplayResultStreamlit(usecase, graph, user_message).display_result_on_ui()
-    DISPLAY-->>User: renders chat messages in Streamlit UI
+    opt AI News execution
+        DISPLAY->>AINEWS: graph.invoke({"messages": frequency})
+        AINEWS-->>DISPLAY: writes ./AINews/{frequency}_summary.md
+    end
+    DISPLAY-->>User: renders chat messages or Markdown news summary in Streamlit UI
 ```
